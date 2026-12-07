@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '1920ee02bf'; window.__BUILT__ = '2026-11-20 09:54';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = 'dd42cdac02'; window.__BUILT__ = '2026-12-07 14:00';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -217,6 +217,8 @@ nav.tabs button[aria-current="page"]{color:var(--acc)}
 .tok.ally i{background:var(--ally-bg);color:var(--ally);border-color:var(--ally)}
 .tok.now i{box-shadow:0 0 0 3px var(--acc),0 0 14px rgba(217,168,119,.6)}
 .tok.down i{opacity:.4;filter:grayscale(.8)}
+/* DM20: an Invisible foe (players do not see it at all) */
+.tok.invis i{opacity:.45;outline:2px dashed var(--muted);outline-offset:2px}
 .tok b{position:absolute;bottom:-3px;left:50%;transform:translate(-50%,100%);font-size:calc(var(--cell) * .2);line-height:1.15;white-space:nowrap;color:var(--ink);background:rgba(0,0,0,.6);border-radius:4px;padding:0 4px;pointer-events:none;max-width:calc(var(--cell) * var(--lw,2.4));display:flex;flex-direction:column;align-items:center}
 /* DM8 (review item 1): one or two lines (body.html fitLabel); the number ends the last line and is never cut */
 .tok b .ln{display:flex;max-width:100%;min-width:0}
@@ -527,6 +529,10 @@ body.watch .sess{display:none!important}
   .toasts{bottom:calc(58px + env(safe-area-inset-bottom,0px))}
   body.multi .toasts{bottom:calc(114px + env(safe-area-inset-bottom,0px))}
 }
+/* DM20: what players do not see: dashed, dim tag; a small "gizli" under the condition's name */
+.tg.hid{opacity:.72;outline:1px dashed currentColor;outline-offset:-1px}
+.crow button .hidmark{display:block;font-size:.68rem;font-weight:500;opacity:.75;line-height:1}
+.sub.seen{margin-top:-4px}
 </style>
 
 <header>
@@ -651,6 +657,13 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 // Every storage key starts with "dmscreen-": the character apps live on the same github.io origin and share its storage.
 const KEY = 'dmscreen-v2';
 const CONDS = ['Blinded','Charmed','Deafened','Frightened','Grappled','Incapacitated','Invisible','Paralyzed','Petrified','Poisoned','Prone','Restrained','Stunned','Unconscious','Exhaustion'];
+// DM20 (owner: "sadece gözle görülebilecek statusler oyunculara görünmeli"): a foe's conditions players see are only
+// the ones an onlooker can see on the creature (2024 condition texts): held, lying, frozen, stone, bound, reeling, out cold.
+// Blinded, Charmed, Deafened, Frightened, Incapacitated, Poisoned, Exhaustion and Concentration stay with the DM.
+// An Invisible foe is not sent at all: no card, no token, no place in the order.
+const SEEN_CONDS = ['Grappled', 'Paralyzed', 'Petrified', 'Prone', 'Restrained', 'Stunned', 'Unconscious'];
+const seenCond = (c, k) => c.side !== 'foe' || SEEN_CONDS.includes(k);
+const hiddenFoe = (c) => c.side === 'foe' && c.conds.some((x) => x.k === 'Invisible');
 const blank = (side) => ({ side, name: '', sub: '', init: 10, mod: 0, ac: 12, hp: 10, max: 10, tmp: 0, conds: [], conc: false, concOn: '', ds: [0, 0], react: false, la: null, lr: null, note: '', speed: 30 });
 // DM14 (owner 2026-11-19: "mathias in hizi 30 ft / jimmy nin hızı 30 ft / berathast in hizi 35 ft olarak ayarla default")
 const SPEED_DEFAULT = { Mathias: 30, Jimmy: 30, Berathast: 35 };
@@ -921,8 +934,8 @@ function card(c, pos) {
   const hpPct = Math.max(0, (c.hp / Math.max(shield, c.max)) * 100), tmpPct = (c.tmp / Math.max(shield, c.max)) * 100;
   const bloodied = c.hp > 0 && c.hp <= c.max / 2;
   const conds = (bloodied ? '<span class="tg bl" title="Can en yüksek canın yarısı ya da altında">Ağır yaralı</span>' : '')
-    + c.conds.map((x) => `<span class="tg">${esc(x.k)}${x.r != null ? ` <em>${x.k === 'Exhaustion' ? exText(x.r) : x.r + ' tur' + esc(condWhen(c, x))}</em>` : ''}</span>`).join('')
-    + (c.conc ? `<span class="tg conc">Concentration${c.concOn ? ' · ' + esc(c.concOn) : ''}</span>` : '');
+    + c.conds.map((x) => `<span class="tg${seenCond(c, x.k) ? '' : ' hid'}"${seenCond(c, x.k) ? '' : ` title="${x.k === 'Invisible' ? 'Oyuncular bu yaratığı görmez (ne kartı ne pulu)' : 'Oyuncular bu durumu görmez'}"`}>${esc(x.k)}${x.r != null ? ` <em>${x.k === 'Exhaustion' ? exText(x.r) : x.r + ' tur' + esc(condWhen(c, x))}</em>` : ''}</span>`).join('')
+    + (c.conc ? `<span class="tg conc${c.side === 'foe' ? ' hid' : ''}"${c.side === 'foe' ? ' title="Oyuncular düşmanın Concentration’ını görmez"' : ''}>Concentration${c.concOn ? ' · ' + esc(c.concOn) : ''}</span>` : '');
   const dying = c.side === 'ally' && c.hp === 0 && !isDead(c);
   const res = [
     dying && c.stable ? `<button class="pill stable" data-act="ds">Stabil</button>` : '',
@@ -1119,9 +1132,9 @@ function timeSel(c, k, x) {
     + others.map((o) => opt('s:' + o.id, `${o.name} sırası başında`) + opt('e:' + o.id, `${o.name} sırası sonunda`)).join('') + '</select>';
 }
 function condSheet(c) {
-  openSheet(`<h3>${esc(c.name)} · durumlar</h3><p class="sub">Dokun: aç / kapat. Süre yazarsan, ${esc(c.name)} kendi sırası başında bir azalır ve bitince kalkar; süre yazınca altında çıkan seçimle sırası sonunda ya da başka birinin (ör. büyüyü yapanın) sırasında azalır. Exhaustion’da sayı seviyedir (1–6; her seviye d20 −2, hız −5 ft; 6 ölüm). Kapalı bir duruma sayı yazmak onu açar.</p>
-    <div class="clist">${CONDS.map((k) => { const x = c.conds.find((y) => y.k === k); const ex = k === 'Exhaustion'; return `<div class="crow hue" style="--h:${COND_HUE(k)}"><button aria-pressed="${!!x}" data-c="${k}">${k}</button><label>${ex ? 'seviye' : 'tur'} <input inputmode="numeric" data-r="${k}" value="${x?.r ?? ''}" placeholder="${ex ? '1' : '—'}" aria-label="${k} ${ex ? 'seviyesi' : 'süresi (tur)'}"></label>${ex ? '' : timeSel(c, k, x)}</div>`; }).join('')}</div>
-    ${sec('Concentration', SEC.conc, `<div class="crow hue" style="--h:${SEC.conc}"><button aria-pressed="${!!c.conc}" data-conc="1">Concentration</button><span></span></div>
+  openSheet(`<h3>${esc(c.name)} · durumlar</h3><p class="sub">Dokun: aç / kapat. Süre yazarsan, ${esc(c.name)} kendi sırası başında bir azalır ve bitince kalkar; süre yazınca altında çıkan seçimle sırası sonunda ya da başka birinin (ör. büyüyü yapanın) sırasında azalır. Exhaustion’da sayı seviyedir (1–6; her seviye d20 −2, hız −5 ft; 6 ölüm). Kapalı bir duruma sayı yazmak onu açar.</p>${c.side === 'foe' ? `<p class="sub seen">Oyuncular düşmanda yalnız gözle görülen durumları görür: ${SEEN_CONDS.join(', ')}. Ötekiler ve Concentration yalnız sende (“gizli”). <b>Invisible</b> düşman oyunculara hiç görünmez: ne savaş ekranında ne haritada.</p>` : ''}
+    <div class="clist">${CONDS.map((k) => { const x = c.conds.find((y) => y.k === k); const ex = k === 'Exhaustion'; return `<div class="crow hue" style="--h:${COND_HUE(k)}"><button aria-pressed="${!!x}" data-c="${k}">${k}${seenCond(c, k) ? '' : `<small class="hidmark">${k === 'Invisible' ? 'yaratık gizli' : 'gizli'}</small>`}</button><label>${ex ? 'seviye' : 'tur'} <input inputmode="numeric" data-r="${k}" value="${x?.r ?? ''}" placeholder="${ex ? '1' : '—'}" aria-label="${k} ${ex ? 'seviyesi' : 'süresi (tur)'}"></label>${ex ? '' : timeSel(c, k, x)}</div>`; }).join('')}</div>
+    ${sec('Concentration', SEC.conc, `<div class="crow hue" style="--h:${SEC.conc}"><button aria-pressed="${!!c.conc}" data-conc="1">Concentration${c.side === 'foe' ? '<small class="hidmark">gizli</small>' : ''}</button><span></span></div>
     <div class="fields"><label${lab(SEC.conc, true)}>Hangi büyü<input id="concOn" value="${esc(c.concOn || '')}" placeholder="ör. Hunter's Mark"></label></div>`, false)}
     <div class="acts" style="grid-template-columns:1fr"><button class="btn pri" data-done="1">Tamam</button></div>`);
   // DM8 (review item 8): typing a duration (or an Exhaustion level) for a condition that is off switches it on
@@ -1173,7 +1186,7 @@ const numField = (id, label, val, wide, h) => `<label${h != null ? lab(h, wide) 
 function editSheet(c, isNew) {
   openSheet(`<h3>${isNew ? (c.side === 'foe' ? 'Yeni düşman' : 'Yeni oyuncu') : esc(c.name)}</h3><p class="sub">${c.side === 'foe' ? 'Düşman' : 'Oyuncu'} · eksi değer için ± düğmesi</p>
     ${sec('Kimlik', SEC.id, `<label${lab(HUE.name, true)}>Ad<input id="f-name" value="${esc(c.name)}" placeholder="${c.side === 'foe' ? 'ör. Goblin' : 'ör. Berathast'}"></label>
-      <label${lab(HUE.sub, true)}>Alt yazı<input id="f-sub" value="${esc(c.sub || '')}" placeholder="ör. Lider, Binek, Druid"></label>`)}
+      <label${lab(HUE.sub, true)}>${c.side === 'foe' ? 'Alt yazı (oyunculara görünüyor)' : 'Alt yazı'}<input id="f-sub" value="${esc(c.sub || '')}" placeholder="ör. Lider, Binek, Druid"></label>`)}
     ${sec('Savaş', SEC.fight, `${numField('f-init', 'İnisiyatif (toplam)', c.init, c.side === 'ally', HUE.ini)}
       ${c.side === 'foe' ? numField('f-mod', 'İnisiyatif bonusu (zar için)', c.mod, false, HUE.ini) : ''}
       <label${lab(HUE.ac, c.side === 'foe')}>AC<input id="f-ac" inputmode="numeric" value="${c.ac}"></label>
@@ -1184,7 +1197,7 @@ function editSheet(c, isNew) {
       <div class="wide lh" style="--h:${HUE.size}"><span class="szl">Boyut (haritada)</span>
         <div class="szseg" id="f-size">${[[1, 'Small / Medium · 1 kare'], [2, 'Large · 2×2'], [3, 'Huge · 3×3'], [4, 'Gargantuan · 4×4']].map(([v, t]) => `<button type="button" data-sz="${v}" aria-pressed="${sz(c) === v}">${t}</button>`).join('')}</div></div>`)}
     ${sec('Resim', 250, picRow(picOf(c)))}
-    ${sec('Not', SEC.note, `<label${lab(HUE.note, true)}>Not<input id="f-note" value="${esc(c.note || '')}" placeholder="ör. Pack Tactics, Resistance: Fire"></label>`)}
+    ${sec('Not', SEC.note, `<label${lab(HUE.note, true)}>Not (oyunculara görünmez)<input id="f-note" value="${esc(c.note || '')}" placeholder="ör. Pack Tactics, Resistance: Fire"></label>`)}
     ${c.side === 'foe' ? sec('Legendary', SEC.leg, `<label${lab(HUE.la)}>Legendary Action<input id="f-la" inputmode="numeric" value="${c.la?.[1] ?? ''}" placeholder="—"></label><label${lab(HUE.lr)}>Legendary Resistance<input id="f-lr" inputmode="numeric" value="${c.lr?.[1] ?? ''}" placeholder="—"></label>`) : ''}
     ${c.side === 'foe' ? '<div class="acts"><button class="btn" data-roll="1">d20 + bonus at</button><button class="btn pri" data-ok="1" style="grid-column:span 2">Kaydet</button></div>' : '<div class="acts" style="grid-template-columns:1fr"><button class="btn pri" data-ok="1">Kaydet</button></div>'}
     ${c.side === 'foe' ? '<div class="acts" style="grid-template-columns:1fr"><button class="btn" data-tocard="1">Karta kaydet</button></div>' : ''}
@@ -2245,7 +2258,7 @@ function renderMap() {
   const mv = mover(); moveBar(); const pd = pendFor(mv);
   $('#layer').innerHTML = imgSelHtml() + wallsHtml(walls()) + reachHtml(mv) + areas().map(areaHtml).join('') + S.list.map((c) => {
     const pct = Math.max(0, Math.min(100, (c.hp / c.max) * 100)), lw = labelW(c, S.list), tx = tt.get(c.id), at = pd && pd.id === c.id ? pd.to : [c.gx, c.gy];
-    return `<div class="tok ${c.side}${S.cur === c.id ? ' now' : ''}${!takesTurn(c) ? ' down' : ''}${UI.measure?.a === c.id ? ' pick' : ''}${inside.has(c.id) ? ' inarea' : ''}${pd && pd.id === c.id ? ' pend' : ''}${UI.msel?.has(c.id) ? ' msel' : ''}" data-tok="${c.id}" style="left:${at[0] * CELL}px;top:${at[1] * CELL}px;--sz:${sz(c)};--lw:${lw};--tn:${tx.length}" role="button" title="${esc(mapLabel(c))}" aria-label="${esc(mapLabel(c))}, can ${c.hp}/${c.max}">
+    return `<div class="tok ${c.side}${S.cur === c.id ? ' now' : ''}${!takesTurn(c) ? ' down' : ''}${UI.measure?.a === c.id ? ' pick' : ''}${inside.has(c.id) ? ' inarea' : ''}${pd && pd.id === c.id ? ' pend' : ''}${UI.msel?.has(c.id) ? ' msel' : ''}${hiddenFoe(c) ? ' invis' : ''}" data-tok="${c.id}" style="left:${at[0] * CELL}px;top:${at[1] * CELL}px;--sz:${sz(c)};--lw:${lw};--tn:${tx.length}" role="button" title="${esc(mapLabel(c))}" aria-label="${esc(mapLabel(c))}, can ${c.hp}/${c.max}">
       <i${picAttr(c, renderMap)}><span class="hpbar"><s style="width:${pct}%;background:${hpColor(c)}"></s></span>${esc(tx)}</i>${tokLabel(c, lw, S.list)}</div>`;
   }).join('');
   if (UI.measure?.b) { const a = byId(UI.measure.a), b = byId(UI.measure.b); if (a && b) drawMeasure(a, b); if (!UI.distArea) $('#dist').innerHTML = measureText(); }
@@ -2822,7 +2835,7 @@ function cardSheet(k, after) {
   const c = k || { name: '', sub: '', ac: 12, max: 10, hpf: '', mod: 0, ini: null, size: 1, la: null, lr: null, note: '' };
   openSheet(`<h3>${k ? esc(cardLabel(k)) : 'Yeni yaratık kartı'}</h3><p class="sub">Savaşta “+ Düşman ekle” ile istediğin kadar eklenir. Can formülü yazarsan her kopya ister ortalamayı alır, ister kendi canını zarla.</p>
     ${sec('Kimlik', SEC.id, `<label${lab(HUE.name, true)}>Ad<input id="k-name" value="${esc(c.name)}" placeholder="ör. Haydut"></label>
-      <label${lab(HUE.sub, true)}>Alt yazı<input id="k-sub" value="${esc(c.sub)}" placeholder="ör. okçu, brawler, lider"></label>`)}
+      <label${lab(HUE.sub, true)}>Alt yazı (oyunculara görünüyor)<input id="k-sub" value="${esc(c.sub)}" placeholder="ör. okçu, brawler, lider"></label>`)}
     ${sec('Savaş', SEC.fight, `<label${lab(HUE.ac)}>AC<input id="k-ac" inputmode="numeric" value="${c.ac}"></label>
       <label${lab(HUE.spd)}>Hız (ft)<input id="k-spd" inputmode="numeric" value="${c.speed ?? 30}"></label>
       ${numField('k-mod', 'İnisiyatif bonusu', c.mod, false, HUE.ini)}
@@ -2834,7 +2847,7 @@ function cardSheet(k, after) {
     ${sec('Boyut', SEC.sense, `<div class="wide lh" style="--h:${HUE.size}"><span class="szl">Boyut (haritada)</span>
         <div class="szseg" id="k-size">${[[1, 'Small / Medium · 1 kare'], [2, 'Large · 2×2'], [3, 'Huge · 3×3'], [4, 'Gargantuan · 4×4']].map(([v, t]) => `<button type="button" data-sz="${v}" aria-pressed="${(c.size || 1) === v}">${t}</button>`).join('')}</div></div>`)}
     ${sec('Resim', 250, picRow(okPic(c.pic)))}
-    ${sec('Not', SEC.note, `<label${lab(HUE.note, true)}>Not<input id="k-note" value="${esc(c.note)}" placeholder="ör. Multiattack, Resistance: Fire"></label>`)}
+    ${sec('Not', SEC.note, `<label${lab(HUE.note, true)}>Not (oyunculara görünmez)<input id="k-note" value="${esc(c.note)}" placeholder="ör. Multiattack, Resistance: Fire"></label>`)}
     ${sec('Legendary', SEC.leg, `<label${lab(HUE.la)}>Legendary Action<input id="k-la" inputmode="numeric" value="${c.la ?? ''}" placeholder="—"></label>
       <label${lab(HUE.lr)}>Legendary Resistance<input id="k-lr" inputmode="numeric" value="${c.lr ?? ''}" placeholder="—"></label>`)}
     <div class="acts" style="grid-template-columns:1fr"><button class="btn pri" data-ksave="1">Kaydet</button></div>
@@ -3176,9 +3189,10 @@ function lib(k) {
 // What a player may see, built on the DM side (nothing else leaves the DM's phone).
 function publicState() {
   return {
-    v: 1, round: S.round, cur: S.cur,
-    list: order().map((c) => {
-      const o = { id: c.id, side: c.side, name: c.name, pic: picOf(c), size: sz(c), gx: c.gx, gy: c.gy, turn: takesTurn(c), conds: c.conds.map((x) => ({ k: x.k, r: x.r, w: condWhen(c, x).replace(/^ · /, '') })), conc: !!c.conc };
+    // DM20: an Invisible foe is left out; while it has the turn, players see no one's turn
+    v: 1, round: S.round, cur: byId(S.cur) && hiddenFoe(byId(S.cur)) ? null : S.cur,
+    list: order().filter((c) => !hiddenFoe(c)).map((c) => {
+      const o = { id: c.id, side: c.side, name: c.name, pic: picOf(c), size: sz(c), gx: c.gx, gy: c.gy, turn: takesTurn(c), conds: c.conds.filter((x) => seenCond(c, x.k)).map((x) => ({ k: x.k, r: x.r, w: condWhen(c, x).replace(/^ · /, '') })), conc: c.side === 'ally' && !!c.conc };
       if (c.side === 'ally') Object.assign(o, { hp: c.hp, max: c.max, tmp: c.tmp, concOn: c.concOn || '', ds: [...c.ds], stable: !!c.stable, dead: isDead(c), speed: c.speed ?? 30, used: c.used || 0, dash: !!c.dash });
       else Object.assign(o, { sub: c.sub || '', st: isDead(c) ? 'dead' : isDown(c) ? 'down' : c.hp <= c.max / 2 ? 'bloodied' : '' });
       return o;
