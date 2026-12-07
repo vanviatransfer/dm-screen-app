@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = 'dd42cdac02'; window.__BUILT__ = '2026-12-07 14:00';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '82444e0765'; window.__BUILT__ = '2026-12-07 14:57';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -533,6 +533,11 @@ body.watch .sess{display:none!important}
 .tg.hid{opacity:.72;outline:1px dashed currentColor;outline-offset:-1px}
 .crow button .hidmark{display:block;font-size:.68rem;font-weight:500;opacity:.75;line-height:1}
 .sub.seen{margin-top:-4px}
+/* DM21: Invisible on / off (foes) */
+.inv{border-style:dashed}
+.pill.inv.on,.btn.inv.on{background:#3a3550;color:#e4dcff;border-color:#a99be0;border-style:solid}
+.invrow{display:flex;align-items:center;gap:10px;margin-top:10px}
+.invrow .sub{margin:0;font-size:.8rem}
 </style>
 
 <header>
@@ -622,7 +627,7 @@ body.watch .sess{display:none!important}
     <div class="drow"><button class="btn sm" id="imgsnap" aria-pressed="true" title="Resmin ızgarası bizimkine otursun">Yapış</button><button class="btn sm" id="imggrid" aria-pressed="true">Izgara</button><button class="btn sm" data-irm="1">Resmi kaldır</button><button class="btn sm pri" data-idone="1">Bitti</button></div>
   </div>
   <div class="mapcredit" id="mapcredit" hidden></div>
-  <div class="drawbar movebar" id="movebar" hidden role="group" aria-label="Hareket"><div class="drow"><span class="mtxt" id="moveTxt"></span><button class="btn sm" data-mdash aria-pressed="false">Dash</button><button class="btn sm" data-mno hidden>Vazgeç</button><button class="btn sm pri" data-mok hidden>Onayla</button></div></div>
+  <div class="drawbar movebar" id="movebar" hidden role="group" aria-label="Hareket"><div class="drow"><span class="mtxt" id="moveTxt"></span><button class="btn sm" data-mdash aria-pressed="false">Dash</button><button class="btn sm inv" data-minv aria-pressed="false" hidden>Görünmez</button><button class="btn sm" data-mno hidden>Vazgeç</button><button class="btn sm pri" data-mok hidden>Onayla</button></div></div>
   <div class="drawbar mselbar" id="mselbar" hidden role="group" aria-label="Toplu seçim"><div class="drow"><span class="mtxt" id="mselTxt"></span><button class="btn sm" data-smove aria-pressed="false">Taşı</button><button class="btn sm" data-sclear>Temizle</button><button class="btn sm pri" data-sdone>Bitti</button></div></div>
   <div class="drawbar" id="wallbar" hidden role="group" aria-label="Harita çiz">
     <div class="dtools" role="radiogroup" aria-label="Çizim aracı"></div>
@@ -664,6 +669,15 @@ const CONDS = ['Blinded','Charmed','Deafened','Frightened','Grappled','Incapacit
 const SEEN_CONDS = ['Grappled', 'Paralyzed', 'Petrified', 'Prone', 'Restrained', 'Stunned', 'Unconscious'];
 const seenCond = (c, k) => c.side !== 'foe' || SEEN_CONDS.includes(k);
 const hiddenFoe = (c) => c.side === 'foe' && c.conds.some((x) => x.k === 'Invisible');
+// DM21 (owner: "görünmez özelliğini dm daha kolay on / off yapabilmesi için … hem haritada hem savaş ekraninda bir tuş /
+// hide lar için de gerekli olacak"): one tap switches a foe's Invisible on / off (2024 Hide also gives Invisible).
+// On the fight card (pill), in the sheet a token tap opens on the map, and in the map's move bar on its turn.
+const invBtn = (c, cls, attr) => `<button class="${cls} inv${hiddenFoe(c) ? ' on' : ''}" ${attr} aria-pressed="${hiddenFoe(c)}" title="Dokun: Invisible aç / kapat. Açıkken oyuncular bu yaratığı görmez (Hide da Invisible verir)">${hiddenFoe(c) ? 'Görünmez · açık' : 'Görünmez'}</button>`;
+function toggleInvis(c) {
+  if (!c || c.side !== 'foe') return;
+  snap(); const on = !hiddenFoe(c); setCond(c, 'Invisible', on);
+  log(`<b>${esc(c.name)}</b> ${on ? 'Invisible: oyuncular görmez' : 'görünür oldu (Invisible kalktı)'}`); render();
+}
 const blank = (side) => ({ side, name: '', sub: '', init: 10, mod: 0, ac: 12, hp: 10, max: 10, tmp: 0, conds: [], conc: false, concOn: '', ds: [0, 0], react: false, la: null, lr: null, note: '', speed: 30 });
 // DM14 (owner 2026-11-19: "mathias in hizi 30 ft / jimmy nin hızı 30 ft / berathast in hizi 35 ft olarak ayarla default")
 const SPEED_DEFAULT = { Mathias: 30, Jimmy: 30, Berathast: 35 };
@@ -945,6 +959,7 @@ function card(c, pos) {
     // DM17 (owner 2026-11-19: "dash her karakterde olmalı / hızı ikiye katliyor tur gelince kullanilabilir / dm de kullanabilir
     // / 30 ft ise dash açınca 60 ft oluyor"): on every creature's card; usable on its own turn (a new turn ends it)
     takesTurn(c) ? dashPill(c, now) : '',
+    c.side === 'foe' && !isDead(c) ? invBtn(c, 'pill', 'data-act="invis"') : '',
     c.la ? `<button class="pill" data-act="la" title="Dokun: bir Legendary Action harca">Legendary Action <span class="dots">${dots(c.la[1], c.la[0])}</span></button>` : '',
     c.lr ? `<button class="pill" data-act="lr" title="Dokun: bir Legendary Resistance harca">Legendary Resistance <span class="dots">${dots(c.lr[1], c.lr[0])}</span></button>` : '',
   ].join('');
@@ -1097,7 +1112,8 @@ function hpSheet(c, focus) {
     <div class="trow dmod"><span>Resistance / Vulnerability</span><span class="seg" id="dmod">${dmodSeg('dm')}</span></div>
     <div class="acts"><button class="btn dmg" data-do="dmg">Hasar</button><button class="btn heal" data-do="heal">İyileş</button><button class="btn tmpb" data-do="tmp">Geçici can</button></div>
     ${dying ? '<div class="crit"><button class="btn sm" aria-pressed="false" data-crit="1">Kritik vuruş</button><span class="sub" style="margin:0">0 candayken hasar 1, kritik 2 başarısız death save; en yüksek can kadar hasar öldürür.</span></div>' : ''}
-    ${c.conc ? '<p class="note">Concentration açık: hasarda Constitution save DC’si gösterilir.</p>' : ''}</div>`);
+    ${c.conc ? '<p class="note">Concentration açık: hasarda Constitution save DC’si gösterilir.</p>' : ''}
+    ${c.side === 'foe' && !W.on ? `<div class="invrow">${invBtn(c, 'btn sm', 'data-inv="1"')}<span class="sub">Açıkken oyuncular bu yaratığı görmez: ne savaş ekranında ne haritada.</span></div>` : ''}</div>`);
   const act = (d) => {
     const a = +st.v || 0; if (!a) { toast('Önce bir sayı gir'); return; }
     // DM8 (review item 3): a dead creature takes no damage, healing or temporary HP here, and no undo step is recorded;
@@ -1112,6 +1128,7 @@ function hpSheet(c, focus) {
   padKeys = { st, enter: () => act(focus === 'heal' ? 'heal' : 'dmg') };
   $('#sheetBody').onclick = (e) => {
     if (padInput(e, st)) return;
+    if (e.target.closest('[data-inv]')) { padKeys = null; closeSheet(); toggleInvis(c); return; }
     const cr = e.target.closest('[data-crit]'); if (cr) { cr.setAttribute('aria-pressed', String(cr.getAttribute('aria-pressed') !== 'true')); return; }
     const m = e.target.closest('[data-dm]'); if (m) { mod = m.dataset.dm; m.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === m))); return; }
     const s = e.target.closest('[data-sv]'); if (s) { sv = s.dataset.sv; s.parentElement.querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(b === s))); return; }
@@ -1328,6 +1345,7 @@ document.addEventListener('click', (e) => {
   if (UI.multi) { UI.sel.has(c.id) ? UI.sel.delete(c.id) : UI.sel.add(c.id); render(); return; }
   const act = e.target.closest('[data-act]')?.dataset.act; if (!act) return;
   if (act === 'dash') { if (S.cur !== c.id) { toast('Dash sırası gelince kullanılır'); return; } snap(); c.dash = !c.dash; log(`<b>${esc(c.name)}</b> ${c.dash ? 'Dash: hız bu tur iki katı' : 'Dash geri alındı'}`); render(); return; }
+  if (act === 'invis') { toggleInvis(c); return; }
   if (act === 'react') { snap(); c.react = !c.react; log(`<b>${esc(c.name)}</b> Reaction ${c.react ? 'kullandı' : 'geri aldı'}`); render(); return; }
   if (act === 'la') { snap(); c.la[0] = c.la[0] > 0 ? c.la[0] - 1 : c.la[1]; log(`<b>${esc(c.name)}</b> Legendary Action: ${c.la[0]}/${c.la[1]}`); render(); return; }
   if (act === 'lr') { snap(); c.lr[0] = c.lr[0] > 0 ? c.lr[0] - 1 : c.lr[1]; log(`<b>${esc(c.name)}</b> Legendary Resistance: ${c.lr[0]}/${c.lr[1]}`); render(); return; }
@@ -2163,7 +2181,9 @@ function moveBar() {
   // the time: Dash greyed until their turn
   const me = !c && UI.map && W.on && !UI.wall && !UI.align ? meIn(W.P) : null;
   bar.hidden = !c && !me; document.body.classList.toggle('movebar', !bar.hidden);
-  const db = bar.querySelector('[data-mdash]');
+  const db = bar.querySelector('[data-mdash]'), ib = bar.querySelector('[data-minv]');
+  ib.hidden = !(c && c.side === 'foe' && !W.on);
+  if (!ib.hidden) { ib.setAttribute('aria-pressed', String(hiddenFoe(c))); ib.classList.toggle('on', hiddenFoe(c)); ib.textContent = hiddenFoe(c) ? 'Görünmez · açık' : 'Görünmez'; }
   if (me) {
     const base = me.speed ?? 30;
     $('#moveTxt').innerHTML = `<b>${esc(me.name)}</b> · hız ${ftTxt(base)} · Dash ile ${ftTxt(base * 2)} · sıran gelince yürürsün`;
@@ -2204,6 +2224,7 @@ $('#movebar').onclick = (e) => {
   if (e.target.closest('[data-mok]')) moveConfirm();
   else if (e.target.closest('[data-mno]')) { UI.pend = null; renderMap(); }
   else if (e.target.closest('[data-mdash]')) moveDash();
+  else if (e.target.closest('[data-minv]')) toggleInvis(mover());
 };
 // group selection (DM only)
 function mselText() { const n = UI.msel?.size || 0; $('#mselTxt').innerHTML = UI.mmove ? `<b>${n} yaratık</b> · basılı tutup sürükle: hepsi birlikte taşınır` : `Pullara dokun: seç / bırak · <b>${n} seçili</b>`; $('#mselbar [data-smove]').setAttribute('aria-pressed', String(!!UI.mmove)); $('#mselbar [data-smove]').disabled = !n; }
