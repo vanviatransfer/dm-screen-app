@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '82444e0765'; window.__BUILT__ = '2026-12-07 14:57';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '136fba8606'; window.__BUILT__ = '2026-12-07 19:18';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -669,6 +669,12 @@ const CONDS = ['Blinded','Charmed','Deafened','Frightened','Grappled','Incapacit
 const SEEN_CONDS = ['Grappled', 'Paralyzed', 'Petrified', 'Prone', 'Restrained', 'Stunned', 'Unconscious'];
 const seenCond = (c, k) => c.side !== 'foe' || SEEN_CONDS.includes(k);
 const hiddenFoe = (c) => c.side === 'foe' && c.conds.some((x) => x.k === 'Invisible');
+// review 1: a duration counted on a hidden foe's turn does not name it ("başka birinin sırası sonunda")
+function pubWhen(c, x) {
+  const by = x.by && x.by !== c.id ? byId(x.by) : null;
+  if (x.r != null && x.k !== 'Exhaustion' && by && hiddenFoe(by)) return `başka birinin sırası ${x.at === 'e' ? 'sonunda' : 'başında'}`;
+  return condWhen(c, x).replace(/^ · /, '');
+}
 // DM21 (owner: "görünmez özelliğini dm daha kolay on / off yapabilmesi için … hem haritada hem savaş ekraninda bir tuş /
 // hide lar için de gerekli olacak"): one tap switches a foe's Invisible on / off (2024 Hide also gives Invisible).
 // On the fight card (pill), in the sheet a token tap opens on the map, and in the map's move bar on its turn.
@@ -959,7 +965,7 @@ function card(c, pos) {
     // DM17 (owner 2026-11-19: "dash her karakterde olmalı / hızı ikiye katliyor tur gelince kullanilabilir / dm de kullanabilir
     // / 30 ft ise dash açınca 60 ft oluyor"): on every creature's card; usable on its own turn (a new turn ends it)
     takesTurn(c) ? dashPill(c, now) : '',
-    c.side === 'foe' && !isDead(c) ? invBtn(c, 'pill', 'data-act="invis"') : '',
+    c.side === 'foe' && (!isDead(c) || hiddenFoe(c)) ? invBtn(c, 'pill', 'data-act="invis"') : '',
     c.la ? `<button class="pill" data-act="la" title="Dokun: bir Legendary Action harca">Legendary Action <span class="dots">${dots(c.la[1], c.la[0])}</span></button>` : '',
     c.lr ? `<button class="pill" data-act="lr" title="Dokun: bir Legendary Resistance harca">Legendary Resistance <span class="dots">${dots(c.lr[1], c.lr[0])}</span></button>` : '',
   ].join('');
@@ -3213,8 +3219,9 @@ function publicState() {
     // DM20: an Invisible foe is left out; while it has the turn, players see no one's turn
     v: 1, round: S.round, cur: byId(S.cur) && hiddenFoe(byId(S.cur)) ? null : S.cur,
     list: order().filter((c) => !hiddenFoe(c)).map((c) => {
-      const o = { id: c.id, side: c.side, name: c.name, pic: picOf(c), size: sz(c), gx: c.gx, gy: c.gy, turn: takesTurn(c), conds: c.conds.filter((x) => seenCond(c, x.k)).map((x) => ({ k: x.k, r: x.r, w: condWhen(c, x).replace(/^ · /, '') })), conc: c.side === 'ally' && !!c.conc };
-      if (c.side === 'ally') Object.assign(o, { hp: c.hp, max: c.max, tmp: c.tmp, concOn: c.concOn || '', ds: [...c.ds], stable: !!c.stable, dead: isDead(c), speed: c.speed ?? 30, used: c.used || 0, dash: !!c.dash });
+      const o = { id: c.id, side: c.side, name: c.name, pic: picOf(c), size: sz(c), gx: c.gx, gy: c.gy, turn: takesTurn(c), conds: c.conds.filter((x) => seenCond(c, x.k)).map((x) => ({ k: x.k, r: x.r, w: pubWhen(c, x) })) };
+      // DM20 (review 4): a foe's Concentration is not sent at all
+      if (c.side === 'ally') Object.assign(o, { conc: !!c.conc, hp: c.hp, max: c.max, tmp: c.tmp, concOn: c.concOn || '', ds: [...c.ds], stable: !!c.stable, dead: isDead(c), speed: c.speed ?? 30, used: c.used || 0, dash: !!c.dash });
       else Object.assign(o, { sub: c.sub || '', st: isDead(c) ? 'dead' : isDown(c) ? 'down' : c.hp <= c.max / 2 ? 'bloodied' : '' });
       return o;
     }),
@@ -3233,8 +3240,8 @@ function cleanState(s) {
   const n = (v, d = 0) => (Number.isFinite(+v) ? +v : d), id = (v) => String(v ?? '').replace(/[^\w-]/g, '').slice(0, 40), str = (v) => String(v ?? '').slice(0, 80);
   const list = s.list.slice(0, 60).map((c) => {
     const o = { id: id(c.id), side: c.side === 'ally' ? 'ally' : 'foe', name: str(c.name), pic: okPic(c.pic), size: Math.max(1, Math.min(4, n(c.size, 1))), gx: c.gx == null ? null : n(c.gx), gy: c.gy == null ? null : n(c.gy), turn: c.turn !== false,
-      conds: (Array.isArray(c.conds) ? c.conds : []).slice(0, 20).map((x) => ({ k: str(x?.k), r: x?.r == null ? null : n(x.r), w: str(x?.w) })), conc: !!c.conc };
-    if (o.side === 'ally') Object.assign(o, { hp: n(c.hp), max: Math.max(1, n(c.max, 1)), tmp: n(c.tmp), concOn: str(c.concOn), ds: [n(c.ds?.[0]), n(c.ds?.[1])], stable: !!c.stable, dead: !!c.dead, speed: Math.max(0, Math.min(400, n(c.speed, 30))), used: Math.max(0, Math.min(800, n(c.used))), dash: !!c.dash });
+      conds: (Array.isArray(c.conds) ? c.conds : []).slice(0, 20).map((x) => ({ k: str(x?.k), r: x?.r == null ? null : n(x.r), w: str(x?.w) })) };
+    if (o.side === 'ally') Object.assign(o, { conc: !!c.conc, hp: n(c.hp), max: Math.max(1, n(c.max, 1)), tmp: n(c.tmp), concOn: str(c.concOn), ds: [n(c.ds?.[0]), n(c.ds?.[1])], stable: !!c.stable, dead: !!c.dead, speed: Math.max(0, Math.min(400, n(c.speed, 30))), used: Math.max(0, Math.min(800, n(c.used))), dash: !!c.dash });
     else Object.assign(o, { sub: str(c.sub), st: ['down', 'dead', 'bloodied'].includes(c.st) ? c.st : '' });
     return o;
   });
