@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '136fba8606'; window.__BUILT__ = '2026-12-07 19:18';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '536a78fd31'; window.__BUILT__ = '2026-12-10 20:29';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -598,6 +598,7 @@ body.watch .sess{display:none!important}
     <h2>Yedek</h2>
     <p class="help">Kartlar ve hazır savaşlar bu cihazda, savaştan ayrı saklanır; “Yeni savaş” ve “Geri al” onlara dokunmaz. Yedek dosyasında bunlarla birlikte Biz (AC, can, Passive Perception …) ve süren savaş (harita dahil) da var; içe aktarırken Biz’i ve savaşı değiştirmek ya da bu cihazdakini tutmak senin seçimin. Yedeği dosyaya al, başka cihaza taşı.</p>
     <div class="acts2"><button class="btn sm" id="libExport">Dışa aktar</button><button class="btn sm" id="libImport">İçe aktar</button></div>
+    <p class="help" id="bakInfo"></p>
     <input type="file" id="libFile" accept=".json,application/json" hidden>
   </section>
 </main>
@@ -749,9 +750,25 @@ function histSave() {
 // DM7b (review N1): the fight comes first. If storage is full, the stored undo steps go and the fight is written again;
 // histSave then keeps as many steps as still fit (halving). Only when even that fails is the DM told (once).
 let saveWarned = false;
+// DM22 (owner 2026-12-10, after a DM lost the cards and the party): ask the browser once to keep this app's storage
+// (as the character apps do): granted, Chrome no longer clears it when the phone runs short of space. No prompt is shown;
+// Chrome decides (an installed app usually gets it).
+let persistAsked = false;
+const askPersist = () => { if (persistAsked) return; persistAsked = true; try { navigator.storage?.persist?.().then(() => bakInfo()).catch(() => {}); } catch {} };
+// the last backup taken on this phone (when Dışa aktar was tapped), shown under Yedek with whether storage is kept
+const BAK_KEY = 'dmscreen-backup-v1';
+async function bakInfo() {
+  const el = document.getElementById('bakInfo'); if (!el) return;
+  let at = NaN; try { at = Date.parse(JSON.parse(localStorage.getItem(BAK_KEY))?.at || ''); } catch {}
+  const days = Number.isFinite(at) ? Math.floor((Date.now() - at) / 86400000) : null;
+  let kept = null; try { kept = await navigator.storage?.persisted?.(); } catch {}
+  el.innerHTML = (days == null ? '<b>Bu cihazda hiç yedek alınmadı.</b>' : `Son yedek: <b>${days === 0 ? 'bugün' : days + ' gün önce'}</b> (${new Date(at).toLocaleDateString('tr-TR')}).`)
+    + ' Uygulamayı silmek ya da tarayıcı verilerini temizlemek kartları, Biz’i ve savaşı da siler: önce Dışa aktar.'
+    + (kept === true ? ' Depolama kalıcı: telefon yer açarken silmez.' : kept === false ? ' Depolama kalıcı değil: telefonda yer azalırsa tarayıcı silebilir; yedek al.' : '');
+}
 function save() {
   const text = JSON.stringify(S);
-  try { localStorage.setItem(KEY, text); saveWarned = false; }
+  try { localStorage.setItem(KEY, text); saveWarned = false; askPersist(); }
   catch {
     try { localStorage.removeItem(UNDO_KEY); histDirty = true; localStorage.setItem(KEY, text); saveWarned = false; }
     catch { if (!saveWarned) { saveWarned = true; setTimeout(() => toast('Savaş kaydedilemedi: cihazda yer yok', true)); } return; }
@@ -2774,7 +2791,7 @@ delete LB.skipped;
 let LB_SAVED = JSON.stringify(LB);
 function libSave() {
   const text = JSON.stringify(LB);
-  try { localStorage.setItem(LIB_KEY, text); LB_SAVED = text; }
+  try { localStorage.setItem(LIB_KEY, text); LB_SAVED = text; askPersist(); }
   catch { LB = JSON.parse(LB_SAVED); closeSheet(); toast('Kayıtlar kaydedilemedi (cihazda yer yok mu?); son kayıtlı hâli geri geldi', true); if (UI.lib) renderLib(); return false; }
   if (UI.lib) renderLib(); return true;
 }
@@ -2787,6 +2804,7 @@ const cardStats = (k) => [`AC ${k.ac}`, `can ${k.max}${k.hpf ? ` (${k.hpf})` : '
 const prepSummary = (f) => f.items.filter((i) => cardById(i.card)).map((i) => `${i.n} × ${esc(cardLabel(cardById(i.card)))}`).join(' · ') || 'yaratık yok';
 
 function renderLib() {
+  bakInfo();
   $('#prepList').innerHTML = LB.fights.map((f) => `<article class="rec" data-prep="${f.id}">
     <div class="rh"><b>${esc(f.name)}</b>${f.layout ? '<span class="tg">Diziliş kayıtlı</span>' : ''}</div>
     <p class="rs">${prepSummary(f)}</p>${f.note ? `<p class="rn">${esc(f.note)}</p>` : ''}
@@ -3101,6 +3119,8 @@ function libExport() {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: `dm-ekrani-kayitlar-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+  try { localStorage.setItem(BAK_KEY, JSON.stringify({ at: new Date().toISOString() })); } catch {}
+  bakInfo();
   toast(`Yedek: ${LB.cards.length} kart, ${LB.fights.length} hazır savaş, Biz ${party.length} kişi, savaşta ${fight.foes.length} düşman`);
 }
 // DM13: the backup carries the DM's own map pictures too
