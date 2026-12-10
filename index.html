@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '536a78fd31'; window.__BUILT__ = '2026-12-10 20:29';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = 'a72e063373'; window.__BUILT__ = '2026-12-10 21:26';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -706,6 +706,25 @@ const sample = () => ({
     { ...blank('foe'), id: 'e4', name: 'Worg', sub: 'Binek', init: 6, mod: 1, ac: 13, hp: 26, max: 26, size: 2 },
   ],
 });
+// DM22 (as the character apps' MIRROR, ui-features.md): a second copy of the fight / party, the cards and the last
+// backup date in IndexedDB. If localStorage comes back without one of them while the copy has it, the copy is written
+// back at start and the page reloads once. Writes made before that check (the sample on a first start) are held back,
+// so they never overwrite the copy.
+const MIRROR_KEYS = ['dmscreen-v2', 'dmscreen-library-v1', 'dmscreen-backup-v1'];
+const MIRROR = (() => {
+  let dbp = null;
+  const db = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('dmscreen-mirror', 1); r.onupgradeneeded = () => r.result.createObjectStore('kv'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+  const run = (mode, fn) => db().then((d) => new Promise((ok, no) => { const tx = d.transaction('kv', mode), st = tx.objectStore('kv'), out = fn(st); tx.oncomplete = () => ok(out && out.result); tx.onerror = () => no(tx.error); }));
+  const had = new Set(); try { for (let i = 0; i < localStorage.length; i++) had.add(localStorage.key(i)); } catch {}
+  let held = new Map();
+  const write = (k, raw) => { try { run('readwrite', (st) => st.put(raw, k)).catch(() => {}); } catch {} };
+  return {
+    had,
+    put(k, raw) { if (held) held.set(k, raw); else write(k, raw); },
+    release() { const h = held; held = null; if (h) for (const [k, raw] of h) write(k, raw); },
+    all() { try { return run('readonly', (st) => { const res = {}; const c = st.openCursor(); c.onsuccess = () => { const cur = c.result; if (cur) { res[cur.key] = cur.value; cur.continue(); } }; return { get result() { return res; } }; }); } catch { return Promise.resolve({}); } },
+  };
+})();
 let S; try { S = JSON.parse(localStorage.getItem(KEY)) || sample(); } catch { S = sample(); }
 if (!S || S.v !== 2 || !Array.isArray(S.list)) S = sample();
 // DM14: a fight saved before speeds: our side by name (Berathast 35 ft), everyone else 30 ft
@@ -768,7 +787,7 @@ async function bakInfo() {
 }
 function save() {
   const text = JSON.stringify(S);
-  try { localStorage.setItem(KEY, text); saveWarned = false; askPersist(); }
+  try { localStorage.setItem(KEY, text); saveWarned = false; askPersist(); MIRROR.put(KEY, text); }
   catch {
     try { localStorage.removeItem(UNDO_KEY); histDirty = true; localStorage.setItem(KEY, text); saveWarned = false; }
     catch { if (!saveWarned) { saveWarned = true; setTimeout(() => toast('Savaş kaydedilemedi: cihazda yer yok', true)); } return; }
@@ -2791,7 +2810,7 @@ delete LB.skipped;
 let LB_SAVED = JSON.stringify(LB);
 function libSave() {
   const text = JSON.stringify(LB);
-  try { localStorage.setItem(LIB_KEY, text); LB_SAVED = text; askPersist(); }
+  try { localStorage.setItem(LIB_KEY, text); LB_SAVED = text; askPersist(); MIRROR.put(LIB_KEY, text); }
   catch { LB = JSON.parse(LB_SAVED); closeSheet(); toast('Kayıtlar kaydedilemedi (cihazda yer yok mu?); son kayıtlı hâli geri geldi', true); if (UI.lib) renderLib(); return false; }
   if (UI.lib) renderLib(); return true;
 }
@@ -3119,7 +3138,7 @@ function libExport() {
   const url = URL.createObjectURL(new Blob([text], { type: 'application/json' }));
   const a = Object.assign(document.createElement('a'), { href: url, download: `dm-ekrani-kayitlar-${new Date().toISOString().slice(0, 10)}.json` });
   document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-  try { localStorage.setItem(BAK_KEY, JSON.stringify({ at: new Date().toISOString() })); } catch {}
+  try { const t = JSON.stringify({ at: new Date().toISOString() }); localStorage.setItem(BAK_KEY, t); MIRROR.put(BAK_KEY, t); } catch {}
   bakInfo();
   toast(`Yedek: ${LB.cards.length} kart, ${LB.fights.length} hazır savaş, Biz ${party.length} kişi, savaşta ${fight.foes.length} düşman`);
 }
@@ -4044,6 +4063,20 @@ document.addEventListener('click', (e) => {
 render();
 renderInstall();
 initUpdate();
+// DM22: the start-up check against the second copy (see MIRROR)
+MIRROR.all().then((saved) => {
+  let restored = 0, again = false;
+  try { again = !!sessionStorage.getItem('dmscreen-restored'); } catch {}
+  if (!again) for (const k of MIRROR_KEYS) {
+    if (MIRROR.had.has(k) || saved[k] == null) continue;
+    try { localStorage.setItem(k, saved[k]); restored++; } catch {}
+  }
+  if (restored) { try { sessionStorage.setItem('dmscreen-restored', '1'); } catch {} location.reload(); return; }
+  MIRROR.release();
+  try { sessionStorage.removeItem('dmscreen-restored'); } catch {}
+  // bring the copy up to date with what is stored now
+  for (const k of MIRROR_KEYS) { let raw = null; try { raw = localStorage.getItem(k); } catch {} if (raw && saved[k] !== raw) MIRROR.put(k, raw); }
+}).catch(() => MIRROR.release());
 </script>
 
 </body>
