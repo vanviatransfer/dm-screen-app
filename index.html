@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '75971056a0'; window.__BUILT__ = '2026-12-17 23:42';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '01260f1b1d'; window.__BUILT__ = '2026-12-18 00:00';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -3856,14 +3856,23 @@ $('#watchDiag').onclick = () => connReport();
    when a call did not open, what the two phones knew of each other then (the candidate types on both sides, the
    candidate pairs tried). connReport tests this phone's network on its own (iceProbe: the addresses two STUN servers
    see, and whether the PeerJS TURN relay answers; nothing goes through it), then shows the whole report as plain
-   text with Türkçe conclusions, to copy or share (WhatsApp). Public addresses are cut to their first half. */
-const maskIp = (ip) => !ip ? '?' : ip.endsWith('.local') ? 'mDNS' : ip.includes(':') ? ip.split(':').slice(0, 2).join(':') + ':…' : ip.split('.').slice(0, 2).join('.') + '.x.x';
-const candOf = (s) => { const p = String(s || '').split(' '), i = p.indexOf('typ'); return i < 5 ? null : { proto: (p[2] || '').toLowerCase(), ip: p[4], port: +p[5], type: p[i + 1] }; };
+   text with Türkçe conclusions, to copy or share (WhatsApp). IPv4 addresses lose their last part (DM25; first half before). */
+// DM25 (2026-12-17): two masked reports could not show whether the phones share a subnet, so IPv4 keeps three parts.
+const maskIp = (ip) => !ip ? '?' : ip.endsWith('.local') ? 'mDNS' : ip.includes(':') ? ip.split(':').slice(0, 2).join(':') + ':…' : ip.split('.').slice(0, 3).join('.') + '.x';
+const candOf = (s) => { const p = String(s || '').split(' '), i = p.indexOf('typ'), k = p.indexOf('network-cost'); return i < 5 ? null : { proto: (p[2] || '').toLowerCase(), ip: p[4], port: +p[5], type: p[i + 1], cost: k > 0 ? +p[k + 1] : null }; };
+// Chrome's network cost of a candidate's interface (rtc::NetworkAdapterType costs): what kind of network it is on.
+// The raw number goes with the name, since the table is from memory of the WebRTC source, not checked on a phone.
+const costName = (c) => c == null || Number.isNaN(c) ? '' : `${c === 0 ? 'kablo' : c === 1 ? 'vpn' : c === 10 ? 'wifi' : c === 999 ? 'bilinmeyen' : c >= 250 && c < 999 ? 'mobil' : 'ağ'}/${c}`;
 function watchPc(conn, tag) {
   const pc = conn?.peerConnection; if (!pc) { dlog(`${tag}: WebRTC bağlantısı yok`); return; }
   const seen = {};
   pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') dlog(`${tag} adaylar toplandı: ${Object.entries(seen).map(([k, n]) => `${k} ${n}`).join(', ') || 'hiç'}`); });
-  pc.addEventListener('icecandidate', (e) => { const c = candOf(e.candidate?.candidate); if (c) { const k = `${c.type}/${c.proto}`; seen[k] = (seen[k] || 0) + 1; } });
+  // DM25: Chrome leaves addresses out of getStats, so the candidates are kept here for pcNote: ours as they are
+  // gathered, the other phone's as PeerJS hands them to addIceCandidate (and any in its session description).
+  const dg = conn._dg = { loc: [], rem: [] };
+  pc.addEventListener('icecandidate', (e) => { const c = candOf(e.candidate?.candidate); if (c) { dg.loc.push(c); const k = `${c.type}/${c.proto}`; seen[k] = (seen[k] || 0) + 1; } });
+  const add = pc.addIceCandidate.bind(pc);
+  pc.addIceCandidate = (c, ...rest) => { const x = candOf(c?.candidate); if (x) dg.rem.push(x); return add(c, ...rest); };
   pc.addEventListener('iceconnectionstatechange', () => dlog(`${tag} ICE ${pc.iceConnectionState}`));
   let errs = 0;
   pc.addEventListener('icecandidateerror', (e) => { if (++errs <= 3) dlog(`${tag} STUN/TURN hatası ${e.errorCode || ''} ${e.url || ''} ${e.errorText || ''}`.trim()); });
@@ -3873,14 +3882,23 @@ async function pcNote(conn, what) {
   if (!pc) { dlog(`${what} (WebRTC yok)`); return; }
   let extra = '';
   try {
-    const st = await pc.getStats(), loc = {}, rem = {}, pairs = {};
+    // DM25: each candidate (type, protocol, address, network) and each pair with its STUN checks: sent / answered /
+    // received from the other phone. Pairs that only send show where the packets are lost.
+    const st = await pc.getStats(), loc = {}, rem = {}, byId = {}, pairs = {}, dg = conn._dg || { loc: [], rem: [] };
+    const sdpRem = String(pc.remoteDescription?.sdp || '').split(/\r?\n/).filter((l) => l.startsWith('a=candidate:')).map((l) => candOf(l.slice(2))).filter(Boolean);
+    const cname = (c) => `${c.type} ${c.proto} ${maskIp(c.ip)}${costName(c.cost) ? ` ${costName(c.cost)}` : ''}`;
+    dg.loc.forEach((c) => { const k = cname(c); loc[k] = (loc[k] || 0) + 1; });
+    const seenRem = new Set(); [...sdpRem, ...dg.rem].forEach((c) => { const id = `${c.proto} ${c.ip} ${c.port}`; if (seenRem.has(id)) return; seenRem.add(id); const k = cname(c); rem[k] = (rem[k] || 0) + 1; });
+    st.forEach((r) => { byId[r.id] = r; });
     st.forEach((r) => {
-      if (r.type === 'local-candidate') loc[r.candidateType] = (loc[r.candidateType] || 0) + 1;
-      else if (r.type === 'remote-candidate') rem[r.candidateType] = (rem[r.candidateType] || 0) + 1;
-      else if (r.type === 'candidate-pair') pairs[r.state] = (pairs[r.state] || 0) + 1;
+      if (r.type === 'candidate-pair') {
+        const l = byId[r.localCandidateId], m = byId[r.remoteCandidateId];
+        const k = `${l?.candidateType || '?'}>${m?.candidateType || '?'} ${r.state} ${r.requestsSent ?? 0}/${r.responsesReceived ?? 0}/${r.requestsReceived ?? 0}`;
+        pairs[k] = (pairs[k] || 0) + 1;
+      }
     });
-    const fmt = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || 'yok';
-    extra = ` · bizim adaylar: ${fmt(loc)} · karşı adaylar: ${fmt(rem)} · denenen yollar: ${fmt(pairs)}`;
+    const fmt = (o) => Object.entries(o).map(([k, n]) => n > 1 ? `${k} ×${n}` : k).join(', ') || 'yok';
+    extra = ` · bizim adaylar: ${fmt(loc)} · karşı adaylar: ${fmt(rem)} · yollar (gönderilen/cevap/gelen): ${fmt(pairs)}`;
   } catch {}
   dlog(`${what} · sinyal ${pc.signalingState}, ICE ${pc.iceConnectionState}, toplama ${pc.iceGatheringState}${extra}`);
 }
@@ -3908,7 +3926,7 @@ async function netTest() {
     iceProbe([TURN_TEST], 8000).catch((e) => ({ cands: [], errs: [String(e?.message || e)] })),
   ]);
   const host = a.cands.filter((c) => c.type === 'host'), srflx = a.cands.filter((c) => c.type === 'srflx' && c.proto === 'udp');
-  out.lines.push(`Yerel adaylar: ${host.length} (${[...new Set(host.map((c) => maskIp(c.ip)))].join(', ') || 'yok'})`);
+  out.lines.push(`Yerel adaylar: ${host.length} (${[...new Set(host.map((c) => `${maskIp(c.ip)}${costName(c.cost) ? ` ${costName(c.cost)}` : ''}`))].join(', ') || 'yok'})`);
   out.lines.push(`Dış adres (STUN): ${srflx.map((c) => `${maskIp(c.ip)}:${c.port}${/google/.test(c.url) ? ' (Google)' : /cloudflare/.test(c.url) ? ' (Cloudflare)' : ''}`).join(', ') || 'alınamadı'}`);
   if (a.errs.length) out.lines.push(`STUN hataları: ${a.errs.slice(0, 3).join(' | ')}`);
   const byIp = {}; srflx.forEach((c) => (byIp[c.ip] ||= new Set()).add(c.port));
@@ -3956,7 +3974,7 @@ async function connReport() {
     '', 'Son olaylar:', ...(DIAG.log.slice(-40).length ? DIAG.log.slice(-40) : ['(henüz yok)']),
   ].join('\n');
   const out = $('#diagOut'); if (!out) return;
-  out.textContent = text; $('#sheetBody .sub').textContent = 'Raporu kopyala ya da paylaş (WhatsApp) ve DM’e gönder. Açık adreslerin yalnız ilk yarısı yazar.';
+  out.textContent = text; $('#sheetBody .sub').textContent = 'Raporu kopyala ya da paylaş (WhatsApp) ve DM’e gönder. Adreslerin son parçası yazmaz.';
   $('#sheetBody [data-dcopy]').disabled = false; $('#sheetBody [data-dshare]').disabled = !navigator.share;
 }
 
