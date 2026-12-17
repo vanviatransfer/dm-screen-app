@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = 'a72e063373'; window.__BUILT__ = '2026-12-10 21:26';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '9727b104cc'; window.__BUILT__ = '2026-12-17 23:35';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -375,6 +375,7 @@ body.watch #tabLib,body.watch #zsave{display:none!important}
 .qr svg{width:188px;height:188px;display:block}
 .qr .sub{color:#444;text-align:center;margin:0;padding:10px}
 .lstat{text-align:center;font-weight:700;margin:4px 0 8px}
+.diag{white-space:pre-wrap;word-break:break-word;font:12px/1.45 ui-monospace,Menlo,Consolas,monospace;background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:10px;max-height:50vh;overflow:auto;margin:6px 0 10px;user-select:text;-webkit-user-select:text}
 .wbar{border-color:var(--ctl)}
 .wbar.ok{border-color:var(--ally)}
 .wbar.ok b{color:var(--ally)}
@@ -557,7 +558,7 @@ body.watch .sess{display:none!important}
 <main class="wrap" id="fightView">
   <div class="appbox" id="updBanner" hidden><p><b>Yeni sürüm hazır.</b> Güncellemek için dokun; savaş ve kayıtlar silinmez.</p><div class="acts2"><button class="btn sm pri" data-update="apply">Güncelle</button></div></div>
   <div class="appbox" id="install" hidden></div>
-  <div class="appbox wbar" id="watchBar" hidden><p id="watchMsg"></p><div class="acts2"><button class="btn sm" id="watchPick" hidden>Kimsin?</button><button class="btn sm" id="watchStop">Oturumdan çık</button></div></div>
+  <div class="appbox wbar" id="watchBar" hidden><p id="watchMsg"></p><div class="acts2"><button class="btn sm" id="watchPick" hidden>Kimsin?</button><button class="btn sm" id="watchDiag" hidden>Bağlantı raporu</button><button class="btn sm" id="watchStop">Oturumdan çık</button></div></div>
   <div class="appbox wend" id="watchEnd" hidden><p id="watchEndMsg"></p><div class="acts2"><button class="btn sm" id="watchEndOk">Tamam</button></div></div>
   <div class="tools">
     <button class="btn sm hue" style="--h:42" id="iniAll">İnisiyatif gir</button>
@@ -3235,6 +3236,11 @@ const PEER_OPTS = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302
 // Errors after which the Peer object is of no more use. Every other error (network, socket, server, id still taken)
 // only cuts the link to the signalling server: PeerJS then disconnects a peer that has opened once and keeps its open
 // data channels, so a Wi-Fi hiccup does not drop the players; we rejoin the server with the same id, backing off.
+// DM23 (owner 2026-12-17: "önce hata raporunu veren bişi yapalım görelim nedenini"): the connection report. Every step
+// of the live link (signalling server, dials, the WebRTC state of each call) is noted here with its time; the report
+// sheet (connReport) adds a network test of this phone and sends it as plain text.
+const DIAG = { log: [], t0: Date.now(), calls: 0 };
+function dlog(t) { DIAG.log.push(`+${((Date.now() - DIAG.t0) / 1000).toFixed(1)}s ${t}`); if (DIAG.log.length > 80) DIAG.log.shift(); }
 const PEER_FATAL = ['browser-incompatible', 'invalid-id', 'invalid-key', 'ssl-unavailable'];
 const peerDead = (peer, e) => peer.destroyed || PEER_FATAL.includes(e?.type);
 function rejoinLater(peer, st, alive) {
@@ -3324,23 +3330,24 @@ async function hostStart() {
   LV.on = true; LV.code ||= cleanCode(loadJSON(LIVE_KEY)?.code) || newCode(); liveSave();
   if (LV.peer && !LV.peer.destroyed) { liveStatus(); return; }
   liveStatus('Bağlanıyor…');
-  try { await lib('peer'); } catch { liveStatus('Bağlantı kitaplığı yüklenemedi: internet gerekli. Tekrar deneniyor…'); liveRetry(5000); return; }
+  try { await lib('peer'); } catch { dlog('DM: bağlantı kitaplığı yüklenemedi'); liveStatus('Bağlantı kitaplığı yüklenemedi: internet gerekli. Tekrar deneniyor…'); liveRetry(5000); return; }
   if (!LV.on || (LV.peer && !LV.peer.destroyed)) return;
-  const peer = LV.peer = new Peer(PEER_PREFIX + LV.code, PEER_OPTS);
-  peer.on('open', () => { if (LV.peer === peer) { LV.rjN = 0; liveStatus(''); } });
+  const peer = LV.peer = new Peer(PEER_PREFIX + LV.code, PEER_OPTS); dlog(`DM: oda ${LV.code} açılıyor`);
+  peer.on('open', () => { if (LV.peer === peer) { LV.rjN = 0; liveStatus(''); dlog('DM: sunucuya bağlandı'); } });
   peer.on('connection', (conn) => {
+    const no = ++DIAG.calls; dlog(`DM: oyuncu araması #${no} geldi`); watchPc(conn, `#${no}`);
     const gone = () => { LV.info.delete(conn); if (LV.conns.delete(conn)) { liveStatus(); wake(); liveSend(); } };
     // DM3b: too many calls still opening (a flood) are dropped at once
     if (LV.info.size >= MAX_CONNS * 2) { try { conn.close(); } catch {} return; }
     LV.info.set(conn, { key: ++LV.key, pid: '', char: null });
     guardConn(conn);
     // a call that never opens does not stay in the list (N6)
-    setTimeout(() => { if (!LV.conns.has(conn) && LV.info.delete(conn)) try { conn.close(); } catch {} }, OPEN_MS);
+    setTimeout(() => { if (!LV.conns.has(conn) && LV.info.delete(conn)) { pcNote(conn, `DM: arama #${no} ${OPEN_MS / 1000} sn'de açılmadı`); try { conn.close(); } catch {} } }, OPEN_MS);
     conn.on('open', () => {
       if (LV.peer !== peer || !LV.info.has(conn)) { conn.close(); return; }
       // the room is full: the player is told so (their view stops), then the call is closed
       if (LV.conns.size >= MAX_CONNS) { tell(conn, { t: 'full', max: MAX_CONNS }); LV.info.delete(conn); setTimeout(() => { try { conn.close(); } catch {} }, 400); return; }
-      LV.conns.add(conn); conn.send({ t: 'state', at: Date.now(), s: publicState() }); liveStatus(); wake();
+      LV.conns.add(conn); conn.send({ t: 'state', at: Date.now(), s: publicState() }); liveStatus(); wake(); dlog(`DM: arama #${no} açıldı`);
     });
     conn.on('close', gone); conn.on('error', gone);
     // DM3: a player's requests (pick a character, move their token, their templates); checked in liveMsg
@@ -3349,9 +3356,10 @@ async function hostStart() {
   // The signalling server dropped us (the phone slept, the network changed): rejoin it with the same code.
   // Players already connected keep watching meanwhile (their channels are phone to phone).
   const alive = () => LV.peer === peer && LV.on;
-  peer.on('disconnected', () => { if (alive()) rejoinLater(peer, LV, alive); });
+  peer.on('disconnected', () => { dlog('DM: sunucu bağlantısı koptu'); if (alive()) rejoinLater(peer, LV, alive); });
   peer.on('error', (e) => {
     if (LV.peer !== peer || e.type === 'peer-unavailable') return;
+    dlog(`DM: hata ${e.type || e.message || e}`);
     // After a reload the server may still hold the code for a moment ("unavailable-id"): try again with the same code,
     // so the players' phones find the room again.
     liveStatus(e.type === 'unavailable-id' ? 'Kod daha serbest kalmadı, tekrar deneniyor…' : 'Sunucuya ulaşılamadı, tekrar deneniyor…');
@@ -3631,11 +3639,13 @@ async function liveSheet() {
     <div class="trow lact"><span>Yalnız kendi sırasında<small>pulunu sırası gelince oynatır; alan her zaman koyabilir</small></span><button class="btn sm" data-lturn="1" aria-pressed="${LV.turn}">${LV.turn ? 'Açık' : 'Kapalı'}</button></div></div>
     <p class="sub">Düşmanların yalnız adı ile “Ağır yaralı” / “düştü” durumu görünür; can, AC ve notlar gitmez. Bizim tarafın canları görünür. <b>Çıkar</b> oyuncuyu odadan atar (kodla yeniden katılabilir); <b>Yeni kod</b> herkesi düşürür, yeni kodla yeniden katılırlar: istenmeyen biri için bunu kullan.</p>
     <p class="note">Bağlantı telefondan telefona: aynı Wi-Fi’de çalışır. Bazı mobil ağlar engelleyebilir; o zaman herkes aynı Wi-Fi’ye bağlansın. İlk bağlantı için internet gerekir.</p>
-    <div class="acts"><button class="btn" data-lstop="1">Oturumu kapat</button><button class="btn" data-lnew="1">Yeni kod</button><button class="btn pri" data-lok="1">Tamam</button></div>`);
+    <div class="acts"><button class="btn" data-lstop="1">Oturumu kapat</button><button class="btn" data-lnew="1">Yeni kod</button><button class="btn pri" data-lok="1">Tamam</button></div>
+    <div class="acts" style="grid-template-columns:1fr"><button class="btn" data-ldiag="1">Bağlantı raporu</button></div>`);
   liveStatus();
   const connOf = (key) => [...LV.info].find(([, o]) => String(o.key) === key)?.[0];
   $('#sheetBody').onclick = (e) => {
     if (e.target.closest('[data-lok]')) closeSheet();
+    else if (e.target.closest('[data-ldiag]')) connReport();
     else if (e.target.closest('[data-lstop]')) { hostStop(); closeSheet(); toast('Oturum kapandı'); }
     else if (e.target.closest('[data-lnew]')) hostNewCode();
     else if (e.target.closest('[data-lact]')) {
@@ -3687,7 +3697,7 @@ function renderWatchBar() {
   const me = meIn(W.P), act = playerCanAct();
   document.body.classList.toggle('pact', act);
   $('#maphint').textContent = act ? 'Kendi pulunu sürükle: hareket · boş yeri sürükle: kaydır' : 'İki parmakla yakınlaştır · sürükle: kaydır';
-  $('#watchPick').textContent = me ? 'Değiştir' : 'Kimsin?'; $('#watchPick').hidden = !ok || !W.P;
+  $('#watchPick').textContent = me ? 'Değiştir' : 'Kimsin?'; $('#watchPick').hidden = !ok || !W.P; $('#watchDiag').hidden = !!ok;
   $('#watchMsg').innerHTML = ok ? `<b>Canlı</b> · DM’e bağlı (oda ${esc(W.code)}). ${me ? `Sen: <b>${esc(me.name)}</b>${!W.P.pl.on ? ' · DM hareketi şu an kapattı' : W.P.pl.turn ? (W.P.cur === W.me ? ' · <b>sıra sende</b>: pulunu oynat' : ' · pulunu sıran gelince oynatırsın') : ''}` : 'Yalnız izliyorsun.'}` : `<b>Oda ${esc(W.code)}</b> · ${esc(W.msg || 'Bağlanıyor…')}`;
 }
 // Apply a change to the state shown now and to one waiting behind a gesture.
@@ -3748,16 +3758,17 @@ function watchMsg(m) {
 function watchRetry(ms = 3000) { clearTimeout(W.timer); if (W.on) W.timer = setTimeout(watchConnect, ms); }
 async function watchConnect() {
   if (!W.on) return;
-  try { await lib('peer'); } catch { watchStatus('Bağlantı kitaplığı yüklenemedi: internet gerekli. Tekrar deneniyor…'); watchRetry(5000); return; }
+  try { await lib('peer'); } catch { dlog('bağlantı kitaplığı yüklenemedi'); watchStatus('Bağlantı kitaplığı yüklenemedi: internet gerekli. Tekrar deneniyor…'); watchRetry(5000); return; }
   if (!W.on) return;
   const alive = () => W.peer === peer && W.on;
   if (W.peer && !W.peer.destroyed) { const p = W.peer; if (p.open) dial(); else if (p.disconnected) rejoinLater(p, W, () => W.peer === p && W.on); return; }
-  const peer = W.peer = new Peer(PEER_OPTS);
+  const peer = W.peer = new Peer(PEER_OPTS); dlog('sunucuya bağlanıyor');
   // back on the signalling server: dial only if the channel to the DM did not survive
-  peer.on('open', () => { if (W.peer !== peer) return; W.rjN = 0; if (!W.conn?.open) dial(); });
-  peer.on('disconnected', () => { if (alive()) rejoinLater(peer, W, alive); });
+  peer.on('open', () => { if (W.peer !== peer) return; W.rjN = 0; dlog('sunucuya bağlandı'); if (!W.conn?.open) dial(); });
+  peer.on('disconnected', () => { dlog('sunucu bağlantısı koptu'); if (alive()) rejoinLater(peer, W, alive); });
   peer.on('error', (e) => {
     if (W.peer !== peer) return;
+    dlog(`hata ${e.type || e.message || e}`);
     if (e.type === 'peer-unavailable') { watchStatus('DM bulunamadı: DM’in ekranında oturum açık mı? Tekrar deneniyor…'); watchRetry(); return; }
     if (!W.conn?.open) watchStatus('Sunucuya ulaşılamadı, tekrar deneniyor…');
     if (peerDead(peer, e)) { peer.destroy(); W.peer = null; watchRetry(); return; }
@@ -3772,10 +3783,10 @@ function dial() {
   watchStatus('DM aranıyor…');
   const conn = W.conn = W.peer.connect(PEER_PREFIX + W.code, { reliable: true });
   if (!conn) { W.conn = null; watchRetry(); return; }
-  guardConn(conn);
-  const stall = setTimeout(() => { if (W.conn !== conn || conn.open) return; W.conn = null; try { conn.close(); } catch {} watchStatus('DM yanıt vermedi, tekrar aranıyor…'); watchRetry(500); }, DIAL_MS);
+  guardConn(conn); const no = ++DIAG.calls; dlog(`DM aranıyor (#${no}, oda ${W.code})`); watchPc(conn, `#${no}`);
+  const stall = setTimeout(() => { if (W.conn !== conn || conn.open) return; W.conn = null; pcNote(conn, `#${no} ${DIAL_MS / 1000} sn'de açılmadı`); try { conn.close(); } catch {} watchStatus('DM yanıt vermedi, tekrar aranıyor…'); watchRetry(500); }, DIAL_MS);
   conn.on('open', () => {
-    clearTimeout(stall); if (W.conn !== conn) return; W.last = Date.now(); watchStatus('');
+    clearTimeout(stall); if (W.conn !== conn) return; W.last = Date.now(); watchStatus(''); dlog(`#${no} açıldı`);
     // DM3: who this player is (the same id after a reload) and the character picked before in this room
     try { conn.send({ t: 'hello', pid: plPid(), char: plChoice() || null }); } catch {}
   });
@@ -3787,14 +3798,14 @@ function dial() {
     W.raw = JSON.stringify(P);
     // the player is holding their token or template: show the new state when the finger lifts
     if (UI.gesture) { W.next = P; W.dirty = true; return; }
-    const first = !W.P, turned = W.P?.cur !== P.cur;
+    const first = !W.P, turned = W.P?.cur !== P.cur; if (first) dlog('ilk savaş durumu geldi');
     W.P = P; W.lag = Number.isFinite(m.at) ? Date.now() - m.at : null; render();
     if (W.wantPick) pickSheet();
     if (first && UI.map) fit();
     if (turned && P.cur) reveal(P.cur);
     if (turned && P.cur && P.cur === W.me && !first) turnAlert();
   });
-  const lost = () => { if (W.conn !== conn) return; W.conn = null; watchStatus('DM’le bağlantı koptu, tekrar deneniyor…'); watchRetry(); };
+  const lost = () => { if (W.conn !== conn) return; W.conn = null; dlog(`#${no} kapandı`); watchStatus('DM’le bağlantı koptu, tekrar deneniyor…'); watchRetry(); };
   conn.on('close', lost); conn.on('error', lost);
 }
 // No word from the DM for a while (its app reloaded or the phone slept): drop the link and dial again.
@@ -3829,12 +3840,122 @@ function watchSheet() {
   openSheet(`<h3>Oturuma katıl</h3><p class="sub">DM’in <b>Oturum başlat</b> ekranındaki kodu yaz ya da <b>QR okut</b> ile DM’in QR kodunu bu uygulamanın içinde okut.</p>
     <div class="fields wcode"><label class="wide">Oda kodu<input id="w-code" autocapitalize="characters" autocomplete="off" spellcheck="false" maxlength="5" placeholder="ör. K7M2Q"></label><button class="btn" type="button" data-wscan="1">QR okut</button></div>
     <p class="sub" style="margin-top:10px">Bizim taraftan kim olduğunu seçersin; DM izin verdikçe yalnız kendi pulunu oynatır, kendi alanlarını koyarsın. Bu cihazdaki kendi savaşın silinmez, değişmez. Bağlantı telefondan telefona: aynı Wi-Fi’de çalışır; bazı mobil ağlar engelleyebilir.</p>
-    <div class="acts" style="grid-template-columns:1fr"><button class="btn pri" data-wgo="1">Katıl</button></div>`);
+    <div class="acts" style="grid-template-columns:1fr 1fr"><button class="btn" data-wdiag="1">Bağlantı raporu</button><button class="btn pri" data-wgo="1">Katıl</button></div>`);
   const go = () => { const c = cleanCode($('#w-code').value); if (!c) { toast('Kod 5 harf / rakam: DM’in ekranındaki gibi yaz', true); $('#w-code').focus(); return; } closeSheet(); watchStart(c); };
   $('#w-code').onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); go(); } };
-  $('#sheetBody').onclick = (e) => { if (e.target.closest('[data-wgo]')) go(); else if (e.target.closest('[data-wscan]')) scanSheet(); };
+  $('#sheetBody').onclick = (e) => { if (e.target.closest('[data-wgo]')) go(); else if (e.target.closest('[data-wscan]')) scanSheet(); else if (e.target.closest('[data-wdiag]')) connReport(); };
 }
 $('#watchBtn').onclick = watchSheet;
+$('#watchDiag').onclick = () => connReport();
+
+/* --- DM23: the connection report ---
+   watchPc notes each call's WebRTC steps (ICE gathering, checking, connected or failed; STUN errors). pcNote adds,
+   when a call did not open, what the two phones knew of each other then (the candidate types on both sides, the
+   candidate pairs tried). connReport tests this phone's network on its own (iceProbe: the addresses two STUN servers
+   see, and whether the PeerJS TURN relay answers; nothing goes through it), then shows the whole report as plain
+   text with Türkçe conclusions, to copy or share (WhatsApp). Public addresses are cut to their first half. */
+const maskIp = (ip) => !ip ? '?' : ip.endsWith('.local') ? 'mDNS' : ip.includes(':') ? ip.split(':').slice(0, 2).join(':') + ':…' : ip.split('.').slice(0, 2).join('.') + '.x.x';
+const candOf = (s) => { const p = String(s || '').split(' '), i = p.indexOf('typ'); return i < 5 ? null : { proto: (p[2] || '').toLowerCase(), ip: p[4], port: +p[5], type: p[i + 1] }; };
+function watchPc(conn, tag) {
+  const pc = conn?.peerConnection; if (!pc) { dlog(`${tag}: WebRTC bağlantısı yok`); return; }
+  const seen = {};
+  pc.addEventListener('icegatheringstatechange', () => { if (pc.iceGatheringState === 'complete') dlog(`${tag} adaylar toplandı: ${Object.entries(seen).map(([k, n]) => `${k} ${n}`).join(', ') || 'hiç'}`); });
+  pc.addEventListener('icecandidate', (e) => { const c = candOf(e.candidate?.candidate); if (c) { const k = `${c.type}/${c.proto}`; seen[k] = (seen[k] || 0) + 1; } });
+  pc.addEventListener('iceconnectionstatechange', () => dlog(`${tag} ICE ${pc.iceConnectionState}`));
+  let errs = 0;
+  pc.addEventListener('icecandidateerror', (e) => { if (++errs <= 3) dlog(`${tag} STUN/TURN hatası ${e.errorCode || ''} ${e.url || ''} ${e.errorText || ''}`.trim()); });
+}
+async function pcNote(conn, what) {
+  const pc = conn?.peerConnection;
+  if (!pc) { dlog(`${what} (WebRTC yok)`); return; }
+  let extra = '';
+  try {
+    const st = await pc.getStats(), loc = {}, rem = {}, pairs = {};
+    st.forEach((r) => {
+      if (r.type === 'local-candidate') loc[r.candidateType] = (loc[r.candidateType] || 0) + 1;
+      else if (r.type === 'remote-candidate') rem[r.candidateType] = (rem[r.candidateType] || 0) + 1;
+      else if (r.type === 'candidate-pair') pairs[r.state] = (pairs[r.state] || 0) + 1;
+    });
+    const fmt = (o) => Object.entries(o).map(([k, n]) => `${k} ${n}`).join(', ') || 'yok';
+    extra = ` · bizim adaylar: ${fmt(loc)} · karşı adaylar: ${fmt(rem)} · denenen yollar: ${fmt(pairs)}`;
+  } catch {}
+  dlog(`${what} · sinyal ${pc.signalingState}, ICE ${pc.iceConnectionState}, toplama ${pc.iceGatheringState}${extra}`);
+}
+// Gathers this phone's candidates against the given servers (no call is made); url: the server each came from.
+async function iceProbe(iceServers, ms = 6000) {
+  const pc = new RTCPeerConnection({ iceServers }), cands = [], errs = [];
+  try {
+    const done = new Promise((ok) => {
+      const t = setTimeout(ok, ms);
+      pc.addEventListener('icecandidate', (e) => { if (!e.candidate) { clearTimeout(t); ok(); return; } const c = candOf(e.candidate.candidate); if (c) cands.push({ ...c, url: e.url || e.candidate.url || '' }); });
+    });
+    pc.addEventListener('icecandidateerror', (e) => errs.push(`${e.errorCode || ''} ${e.url || ''} ${e.errorText || ''}`.trim()));
+    pc.createDataChannel('t');
+    await pc.setLocalDescription(await pc.createOffer());
+    await done;
+  } finally { pc.close(); }
+  return { cands, errs };
+}
+const TURN_TEST = { urls: ['turn:eu-0.turn.peerjs.com:3478', 'turn:eu-0.turn.peerjs.com:3478?transport=tcp'], username: 'peerjs', credential: 'peerjsp' };
+async function netTest() {
+  const out = { lines: [], why: [] };
+  if (typeof RTCPeerConnection !== 'function') { out.lines.push('WebRTC: bu tarayıcıda yok'); out.why.push('Bu tarayıcı WebRTC desteklemiyor ya da kapatılmış: Chrome ya da Safari ile aç.'); return out; }
+  const [a, b] = await Promise.all([
+    iceProbe([{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }]).catch((e) => ({ cands: [], errs: [String(e?.message || e)] })),
+    iceProbe([TURN_TEST], 8000).catch((e) => ({ cands: [], errs: [String(e?.message || e)] })),
+  ]);
+  const host = a.cands.filter((c) => c.type === 'host'), srflx = a.cands.filter((c) => c.type === 'srflx' && c.proto === 'udp');
+  out.lines.push(`Yerel adaylar: ${host.length} (${[...new Set(host.map((c) => maskIp(c.ip)))].join(', ') || 'yok'})`);
+  out.lines.push(`Dış adres (STUN): ${srflx.map((c) => `${maskIp(c.ip)}:${c.port}${/google/.test(c.url) ? ' (Google)' : /cloudflare/.test(c.url) ? ' (Cloudflare)' : ''}`).join(', ') || 'alınamadı'}`);
+  if (a.errs.length) out.lines.push(`STUN hataları: ${a.errs.slice(0, 3).join(' | ')}`);
+  const byIp = {}; srflx.forEach((c) => (byIp[c.ip] ||= new Set()).add(c.port));
+  const sym = Object.values(byIp).some((p) => p.size > 1);
+  const relay = b.cands.some((c) => c.type === 'relay');
+  out.lines.push(`NAT: ${!srflx.length ? 'ölçülemedi' : sym ? 'her sunucuya farklı port (symmetric NAT)' : 'aynı port (doğrudan bağlantıya uygun)'}`);
+  out.lines.push(`TURN aktarıcı (PeerJS, yalnız erişim testi): ${relay ? 'ulaşıldı' : 'ulaşılamadı'}${b.errs.length ? ` · ${b.errs.slice(0, 2).join(' | ')}` : ''}`);
+  if (!host.length && !srflx.length) out.why.push('Bu telefon hiç bağlantı adayı çıkaramadı: tarayıcı WebRTC’yi engelliyor (gizlilik eklentisi, kilitli tarayıcı). Başka tarayıcı dene.');
+  else if (!srflx.length) out.why.push('Dış adres alınamadı: bu ağ UDP’yi engelliyor (VPN, misafir/kurumsal ağ, Private Relay). Telefondan telefona bağlantı olmaz: VPN’i kapat ya da başka ağa geç; olmazsa TURN aktarıcı gerekir.');
+  else if (sym) out.why.push('Bu ağ her bağlantıya ayrı port veriyor (symmetric NAT; çoğunlukla mobil veri ya da operatör ağı). İki telefon arasında doğrudan yol çoğu zaman açılmaz: aynı Wi-Fi’ye geç; kalıcı çözüm TURN aktarıcı.');
+  else out.why.push('Bu telefonun ağı doğrudan bağlantıya uygun görünüyor. Sorun öbür telefonda olabilir: o telefonda da raporu al.');
+  if (sym || !srflx.length) out.why.push(relay ? 'PeerJS TURN aktarıcısına bu telefondan ulaşılabiliyor: TURN eklenirse büyük olasılıkla çalışır.' : 'PeerJS TURN aktarıcısına da ulaşılamadı: TURN eklemek tek başına yetmeyebilir.');
+  return out;
+}
+async function connReport() {
+  openSheet(`<h3>Bağlantı raporu</h3><p class="sub">Bu telefonun ağı test ediliyor (10 sn kadar)…</p><pre class="diag" id="diagOut">Test ediliyor…</pre>
+    <div class="acts"><button class="btn" data-dcopy="1" disabled>Kopyala</button><button class="btn" data-dshare="1" disabled>Paylaş</button><button class="btn pri" data-dok="1">Kapat</button></div>`);
+  let text = '';
+  $('#sheetBody').onclick = async (e) => {
+    if (e.target.closest('[data-dok]')) closeSheet();
+    else if (e.target.closest('[data-dcopy]')) { try { await navigator.clipboard.writeText(text); toast('Rapor kopyalandı'); } catch { const r = document.createRange(); r.selectNodeContents($('#diagOut')); getSelection().removeAllRanges(); getSelection().addRange(r); toast('Kopyalanamadı: metni seçtim, elle kopyala', true); } }
+    else if (e.target.closest('[data-dshare]')) { try { await navigator.share({ title: 'DM Ekranı bağlantı raporu', text }); } catch {} }
+  };
+  const net = await netTest().catch((err) => ({ lines: [`Ağ testi çalışmadı: ${err?.message || err}`], why: [] }));
+  const nc = navigator.connection || {}, pr = W.on ? W.peer : LV.peer;
+  const conn = W.on ? W.conn : null, pc = conn?.peerConnection;
+  const why = [];
+  if (W.on && !W.conn?.open) {
+    if (DIAG.log.some((l) => /peer-unavailable/.test(l))) why.push('Sunucu DM’i bulamadı: DM’in ekranında oturum açık mı, kod doğru mu?');
+    else if (DIAG.log.some((l) => /ICE failed|açılmadı/.test(l))) why.push('Telefonlar sunucu üzerinden birbirini buldu ama aralarında doğrudan yol açılamadı (ICE). Sebep ağ: aşağıdaki ağ testine bak.');
+    if (!navigator.onLine) why.push('Telefon çevrimdışı görünüyor.');
+  }
+  if (nc.type === 'cellular') why.push('Telefon mobil veri kullanıyor: Wi-Fi’ye geç.');
+  why.push(...net.why);
+  text = [
+    'DM Ekranı bağlantı raporu',
+    `Zaman: ${new Date().toLocaleString('tr-TR')} · Sürüm: ${BUILD || 'tek dosya'}`,
+    `Rol: ${W.on ? `oyuncu (oda ${W.code}), DM’e ${W.conn?.open ? 'bağlı' : 'bağlı değil'}` : LV.on ? `DM (oda ${LV.code}), ${LV.conns.size} oyuncu bağlı` : 'oturum yok'}`,
+    `Tarayıcı: ${navigator.userAgent}`,
+    `Ağ: ${navigator.onLine ? 'çevrimiçi' : 'çevrimdışı'}${nc.type ? ` · tür ${nc.type}` : ''}${nc.effectiveType ? ` · hız ${nc.effectiveType}` : ''}`,
+    `Sunucu (PeerJS): ${!pr ? 'yok' : pr.destroyed ? 'kapatıldı' : pr.open ? 'bağlı' : pr.disconnected ? 'kopuk' : 'bağlanıyor'}`,
+    ...(pc ? [`Şu anki arama: sinyal ${pc.signalingState}, ICE ${pc.iceConnectionState}, toplama ${pc.iceGatheringState}`] : []),
+    '', 'Sonuç:', ...(why.length ? why : ['Belirgin bir sorun bulunamadı.']).map((l) => '- ' + l),
+    '', 'Ağ testi:', ...net.lines.map((l) => '- ' + l),
+    '', 'Son olaylar:', ...(DIAG.log.slice(-40).length ? DIAG.log.slice(-40) : ['(henüz yok)']),
+  ].join('\n');
+  const out = $('#diagOut'); if (!out) return;
+  out.textContent = text; $('#sheetBody .sub').textContent = 'Raporu kopyala ya da paylaş (WhatsApp) ve DM’e gönder. Açık adreslerin yalnız ilk yarısı yazar.';
+  $('#sheetBody [data-dcopy]').disabled = false; $('#sheetBody [data-dshare]').disabled = !navigator.share;
+}
 
 /* --- DM3b (owner 2026-11-06: "oyuncular qr i kendi uygulamari üzerinden mi okutuyor? telefon kamerasından okutursa chrome
    açarsa olmaz uygulama üzerinden okutmasi lazım ya da kod girilmesi lazim qr yerine"): the QR reader inside the app ---
