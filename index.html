@@ -12,7 +12,7 @@
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <meta name="apple-mobile-web-app-title" content="DM Ekranı">
-<script>window.__PWA__ = true; window.__BUILD__ = '9727b104cc'; window.__BUILT__ = '2026-12-17 23:35';</script>
+<script>window.__PWA__ = true; window.__BUILD__ = '75971056a0'; window.__BUILT__ = '2026-12-17 23:42';</script>
 <style>[hidden]{display:none!important} body{margin:0} header{top:0 !important; padding-top:env(safe-area-inset-top,0px)}</style>
 </head>
 <body>
@@ -3232,7 +3232,10 @@ const PEER_PREFIX = 'dmscreen-', CODE_ABC = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const APP_URL = 'https://vanviatransfer.github.io/dm-screen-app/';
 // STUN only (finds the phones' addresses); PeerJS's default list also has its TURN relay, which would carry the fight
 // data through a server: left out, the data goes phone to phone (plan A14).
-const PEER_OPTS = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }] } };
+// DM24 (2026-12-17, the owner's DM report): on the DM's Wi-Fi Google STUN failed on every call (701 "UDP socket was
+// closed"), so the DM sent no outside address and a player could not reach it; Cloudflare STUN answered on the same
+// phone. Two STUN servers from two companies: one that fails no longer leaves the phone without an outside address.
+const PEER_OPTS = { config: { iceServers: [{ urls: 'stun:stun.l.google.com:19302' }, { urls: 'stun:stun.cloudflare.com:3478' }] } };
 // Errors after which the Peer object is of no more use. Every other error (network, socket, server, id still taken)
 // only cuts the link to the signalling server: PeerJS then disconnects a peer that has opened once and keeps its open
 // data channels, so a Wi-Fi hiccup does not drop the players; we rejoin the server with the same id, backing off.
